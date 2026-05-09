@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Visual QA — analyze game screenshots via Gemini Flash.
+"""Visual QA — analyze game screenshots via the unofficial gemini-webapi.
 
 Three modes:
   Static:   visual_qa.py [--context "..."] reference.png screenshot.png
@@ -12,25 +12,50 @@ Question mode: free-form question + any number of screenshots. No reference need
 
 --context: Task context (Goal, Requirements, Verify) for goal verification.
 --question: Free-form question about the screenshots (replaces reference-based modes).
---model: Override model (default: gemini-3-flash-preview).
+--model: Override model (default: gemini-3-pro). Must be a value gemini-webapi recognizes.
 --log: Path to JSONL log file for debug logging.
-Requires: GEMINI_API_KEY or GOOGLE_API_KEY.
+Requires: GEMINI_COOKIE_1PSID (and optionally GEMINI_COOKIE_1PSIDTS), or browser-cookie3
+auto-detection from a logged-in browser profile.
 """
 
+import asyncio
 import json
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-
-from google import genai
-from google.genai import types
 
 PROMPTS_DIR = Path(__file__).parent
 STATIC_PROMPT = PROMPTS_DIR / "static_prompt.md"
 DYNAMIC_PROMPT = PROMPTS_DIR / "dynamic_prompt.md"
 QUESTION_PROMPT = PROMPTS_DIR / "question_prompt.md"
 
-DEFAULT_MODEL = "gemini-3-flash-preview"
+DEFAULT_MODEL = "gemini-3-pro"
+
+
+def _gemini_webapi_call(prompt: str, image_paths: list[Path], model: str) -> str:
+    """Send prompt + image attachments through gemini-webapi and return response text."""
+    try:
+        from gemini_webapi import GeminiClient
+    except ImportError as e:
+        raise RuntimeError(
+            "gemini-webapi not installed. Run: pip install gemini-webapi[browser-cookie3]"
+        ) from e
+
+    psid = os.environ.get("GEMINI_COOKIE_1PSID")
+    psidts = os.environ.get("GEMINI_COOKIE_1PSIDTS", "")
+
+    async def _run() -> str:
+        client = GeminiClient(psid, psidts) if psid else GeminiClient()
+        await client.init()
+        try:
+            files = [str(p) for p in image_paths] if image_paths else None
+            response = await client.generate_content(prompt, files=files, model=model)
+            return response.text or ""
+        finally:
+            await client.close()
+
+    return asyncio.run(_run())
 
 
 def log_entry(log_path, *, mode, model, query, files, output):
@@ -87,13 +112,11 @@ def main():
         if context:
             prompt += f"\n## Additional Context\n\n{context}\n"
 
-        client = genai.Client()
-        contents: list[types.Part | str] = [prompt]
-
+        labels = []
         for i, p in enumerate(paths, 1):
-            label = "Screenshot:" if len(paths) == 1 else f"Frame {i}:"
-            contents.append(label)
-            contents.append(types.Part.from_bytes(data=p.read_bytes(), mime_type="image/png"))
+            tag = "Screenshot" if len(paths) == 1 else f"Frame {i}"
+            labels.append(f"{tag}: attached file #{i} ({p.name})")
+        prompt += "\n\n## Attachments\n\n" + "\n".join(labels) + "\n"
 
         mode = "question"
         query = question
@@ -116,44 +139,31 @@ def main():
         if context:
             prompt += f"\n\n## Task Context\n\n{context}\n"
 
-        client = genai.Client()
-        contents = [prompt]
-
-        contents.append("Reference (visual target):")
-        contents.append(types.Part.from_bytes(data=paths[0].read_bytes(), mime_type="image/png"))
-
+        labels = [f"Reference (visual target): attached file #1 ({paths[0].name})"]
         if static:
-            contents.append("Game screenshot:")
-            contents.append(types.Part.from_bytes(data=paths[1].read_bytes(), mime_type="image/png"))
+            labels.append(f"Game screenshot: attached file #2 ({paths[1].name})")
             mode = "static"
             desc = "static (reference + screenshot)"
         else:
             for i, p in enumerate(paths[1:], 1):
-                contents.append(f"Frame {i}:")
-                contents.append(types.Part.from_bytes(data=p.read_bytes(), mime_type="image/png"))
+                labels.append(f"Frame {i}: attached file #{i + 1} ({p.name})")
             mode = "dynamic"
             desc = f"dynamic (reference + {len(paths) - 1} frames)"
+        prompt += "\n\n## Attachments\n\n" + "\n".join(labels) + "\n"
 
         query = context or ""
 
     print(f"Analyzing {desc} with {model}...", file=sys.stderr)
     try:
-        response = client.models.generate_content(
-            model=model,
-            contents=contents,  # type: ignore[arg-type]
-            config=types.GenerateContentConfig(
-                media_resolution=types.MediaResolution.MEDIA_RESOLUTION_HIGH,
-            ),
-        )
+        output = _gemini_webapi_call(prompt, paths, model)
     except Exception as e:
-        print(f"Error: Gemini API call failed: {e}", file=sys.stderr)
+        print(f"Error: gemini-webapi call failed: {e}", file=sys.stderr)
         sys.exit(1)
 
-    if not response.text:
-        print("Error: Gemini returned no text (possible safety block)", file=sys.stderr)
+    if not output:
+        print("Error: gemini-webapi returned no text (possible safety block or auth issue)", file=sys.stderr)
         sys.exit(1)
 
-    output = response.text
     print(output)
 
     if log_path:

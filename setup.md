@@ -200,9 +200,38 @@ ls ~/.local/share/godot/export_templates/*/android_debug.apk
 
 Set in environment:
 
-- `GOOGLE_API_KEY` — Gemini image generation (references, characters, precise work)
+- `GEMINI_COOKIE_1PSID` (and optionally `GEMINI_COOKIE_1PSIDTS`) — Gemini image generation and visual QA via the unofficial [`gemini-webapi`](https://github.com/HanaokaYuzu/Gemini-API). See "Gemini Web API cookies" below.
 - `XAI_API_KEY` — xAI Grok image/video generation (textures, simple objects)
 - `TRIPO3D_API_KEY` — image-to-3D conversion (3D games only)
+
+`GOOGLE_API_KEY` is **not used** by this fork — Gemini access goes through the cookie-based web API instead.
+
+### Gemini Web API cookies
+
+This fork calls Gemini through the `gemini-webapi` package, which authenticates with the cookies of an active `gemini.google.com` session. No paid API key is required, but the access is unofficial and can be revoked by Google at any time.
+
+**Acquire cookies:**
+
+1. Sign in to https://gemini.google.com in Chrome or Edge.
+2. Open DevTools → Application → Cookies → `https://gemini.google.com`.
+3. Copy the values of `__Secure-1PSID` (required) and `__Secure-1PSIDTS` (recommended).
+
+**Export to environment:**
+
+```bash
+export GEMINI_COOKIE_1PSID="..."
+export GEMINI_COOKIE_1PSIDTS="..."   # optional but greatly improves session stability
+```
+
+Or, if `gemini-webapi[browser-cookie3]` is installed (it is via `requirements.txt`), the package will auto-detect cookies from a logged-in browser profile on the same machine when the env vars are unset.
+
+**Notes and limits:**
+
+- Treat these cookies like passwords: they grant full access to the Google account. Never commit them, never share, and prefer `.env` or shell exports over hard-coding.
+- `gemini-webapi` auto-refreshes session tokens, but Google may invalidate the session at any time — long asset-generation runs may need re-login mid-run.
+- Rate limits are not documented. Bulk runs (dozens of assets) may hit silent throttling; the agent should retry with backoff.
+- Image dimensions (`--size`, `--aspect-ratio`) are not enforced by the web API. The pipeline crops/resizes the result to the requested dimensions, which can clip composition for extreme aspect ratios.
+- 3D models (Tripo3D) and video (xAI Grok) still require their own API keys — the web API does not generate those.
 
 ## Notifications (optional)
 

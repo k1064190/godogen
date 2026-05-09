@@ -6,53 +6,55 @@ Generate PNG images (Gemini or xAI Grok) and GLB 3D models (Tripo3D) from text p
 
 | Model | Flag | Cost | Best for |
 |-------|------|------|----------|
-| `gemini-3.1-flash-image-preview` | `--model gemini` | 5-15¢ (by size) | Precise prompt following — references, characters, backgrounds, 3D refs |
+| Gemini Nano Banana via `gemini-webapi` | `--model gemini` | free (cookie auth) | Precise prompt following — references, characters, backgrounds, 3D refs |
 | `grok-imagine-image` | `--model grok` | 2¢ | High-quality but imprecise — textures, simple objects, item kits |
 
 **When to use which:**
-- **Gemini** — reference images, character design, 3D model references, animated sprite refs/poses, backgrounds with precise layout. Gemini costs more but reliably produces what you described.
+- **Gemini** — reference images, character design, 3D model references, animated sprite refs/poses, backgrounds with precise layout. Reliable prompt adherence; free via web-API cookies (see `setup.md`).
 - **Grok** — textures, simple objects, item kits, props, simple scenic backgrounds (sky, clouds, abstract). Produces high-quality (even photographic) output but often defaults to common interpretations instead of following specific instructions. Great when exact prompt adherence doesn't matter.
 
 Default is `grok`. Switch to `gemini` when precision matters.
 
-### Gemini sizes and costs
+### Gemini sizes
 
-| Size | Cost |
-|------|------|
-| `512` | 5¢ |
-| `1K` | 7¢ |
-| `2K` | 10¢ |
-| `4K` | 15¢ |
+`--size` and `--aspect-ratio` are not enforced by the web API — the result is post-cropped/resized to the requested dimensions, which can clip composition for extreme ratios. All sizes are free.
+
+| Size | Output |
+|------|--------|
+| `512` | 512px long edge |
+| `1K` | 1024px long edge |
+| `2K` | 2048px long edge |
+| `4K` | 4096px long edge |
 
 ## CLI Reference
 
 Tools live at `${CLAUDE_SKILL_DIR}/tools/`. Run from the project root.
 
-### Generate image (2-15 cents)
+### Generate image (0-2 cents)
 
 ```bash
 python3 ${CLAUDE_SKILL_DIR}/tools/asset_gen.py image \
   --prompt "the full prompt" -o assets/img/car.png
 ```
 
-`--model` (default `grok`): `grok` (2¢), `gemini` (5-15¢ by size)
-`--size` (default `1K`): Grok: `1K`, `2K`. Gemini: `512`, `1K`, `2K`, `4K`.
+`--model` (default `grok`): `grok` (2¢), `gemini` (free, cookie-auth web API)
+`--size` (default `1K`): Grok: `1K`, `2K`. Gemini: `512`, `1K`, `2K`, `4K` (best-effort post-resize).
 `--aspect-ratio` (default `1:1`): varies by backend — both support `1:1`, `16:9`, `9:16`, `4:3`, `3:4`, `3:2`, `2:3`
 
 Typical combos:
-- `--model gemini --size 1K` — reference images, character sprites, 3D refs (7¢)
-- `--model gemini --size 2K --aspect-ratio 16:9` — backgrounds, title screens (10¢)
+- `--model gemini --size 1K` — reference images, character sprites, 3D refs (free)
+- `--model gemini --size 2K --aspect-ratio 16:9` — backgrounds, title screens (free)
 - `--model grok` — textures, simple objects, item kits (2¢)
 
 ### Remove background
 
 Read `${CLAUDE_SKILL_DIR}/rembg.md` for full guide: CLI, prompting strategy, troubleshooting, batch mode.
 
-### Generate animated sprite (7¢ ref + 7¢/pose + 5¢/sec video)
+### Generate animated sprite (free ref + free pose + 5¢/sec video)
 
 Workflow: reference → pose frame → video → slice → loop trim → rembg.
 
-**Step 1: Reference image (7¢ — Gemini)**
+**Step 1: Reference image (free — Gemini)**
 
 Gemini 1K, 1:1, neutral pose, solid BG — same color strategy as for rembg. Review carefully: this image anchors all subsequent poses and videos.
 
@@ -63,7 +65,7 @@ python3 ${CLAUDE_SKILL_DIR}/tools/asset_gen.py image \
   --aspect-ratio 1:1 -o assets/img/knight_ref.png
 ```
 
-**Step 2: Pose frame (7¢ — Gemini)**
+**Step 2: Pose frame (free — Gemini)**
 
 Image-to-image edit: feed the reference, prompt only for the action/pose. Gemini is preferred here — the pose must match the prompt precisely since it anchors the video.
 
@@ -119,7 +121,7 @@ python3 ${CLAUDE_SKILL_DIR}/tools/rembg_matting.py \
 
 **Step 7: Additional animations**
 
-Repeat from step 2 using the same reference image. Each new animation costs 7¢ (Gemini pose) + video duration × 5¢.
+Repeat from step 2 using the same reference image. Each new animation costs 0¢ (Gemini pose) + video duration × 5¢.
 
 ### Convert image to static GLB (30-60 cents)
 
@@ -199,7 +201,7 @@ Sets the generation budget to 500 cents. All subsequent generations check remain
 
 ### Output format
 
-JSON to stdout: `{"ok": true, "path": "assets/img/car.png", "cost_cents": 7}`
+JSON to stdout: `{"ok": true, "path": "assets/img/car.png", "cost_cents": 0}`
 
 On failure: `{"ok": false, "error": "...", "cost_cents": 0}`
 
@@ -214,17 +216,17 @@ result=$(python3 ${CLAUDE_SKILL_DIR}/tools/asset_gen.py image --prompt "..." -o 
 | Operation | Options | Cost | Notes |
 |-----------|---------|------|-------|
 | Image | --model grok | 2 cents | Fast, simple images |
-| Image | --model gemini --size 512 | 5 cents | Small refs, quick tests |
-| Image | --model gemini --size 1K | 7 cents | References, characters, 3D refs |
-| Image | --model gemini --size 2K | 10 cents | Backgrounds, title screens |
-| Image | --model gemini --size 4K | 15 cents | Large maps, panoramas |
+| Image | --model gemini --size 512 | free | Small refs, quick tests |
+| Image | --model gemini --size 1K | free | References, characters, 3D refs |
+| Image | --model gemini --size 2K | free | Backgrounds, title screens |
+| Image | --model gemini --size 4K | free | Large maps, panoramas |
 | GLB | default | 30 cents | v3.1, 30k face cap, standard texture + PBR |
 | GLB | hd | 60 cents | v3.1, detailed geometry + HD texture + PBR |
 | Rig | biped | 25 cents | one-time per character, on top of the GLB cost |
 | Retarget | per animation | 10 cents | each clip is a separate task; reuses the rigged task id |
 | Video | --duration N | 5¢ × N seconds | Pose frame as starting image |
 
-A full 3D asset (Gemini 1K image + default GLB) costs 37¢. A rigged biped character with walk/idle/attack is 37¢ + 25¢ rig + 3 × 10¢ retarget = 92¢. A texture (Grok) is 2¢. A background is 2¢ (Grok, simple) or 10¢ (Gemini 2K, precise layout). A 3-second 2D sprite animation costs 24¢ (7¢ Gemini ref + 7¢ pose + 10¢ video); additional animations from the same ref cost 7¢ pose + video.
+A full 3D asset (free Gemini image + default GLB) costs 30¢. A rigged biped character with walk/idle/attack is 30¢ + 25¢ rig + 3 × 10¢ retarget = 85¢. A texture (Grok) is 2¢. A background is 2¢ (Grok, simple) or free (Gemini 2K, precise layout). A 3-second 2D sprite animation costs 10¢ (free Gemini ref + free pose + 10¢ video); additional animations from the same ref cost just video.
 
 ## Image Resolution
 

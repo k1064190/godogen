@@ -13,17 +13,18 @@ Output: JSON to stdout. Progress to stderr.
 """
 
 import argparse
+import asyncio
 import base64
 import io
 import json
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 import requests
 import xai_sdk
-from google import genai
-from google.genai import types
-from PIL import Image
+from PIL import Image, ImageOps
 
 from tripo3d import (
     create_image_to_model_task,
@@ -101,9 +102,11 @@ def result_json(ok: bool, path: str | None = None, cost_cents: int = 0, error: s
 
 # --- Image backends ---
 
-GEMINI_MODEL = "gemini-3.1-flash-image-preview"
+GEMINI_MODEL = "gemini-3-pro"
 GEMINI_SIZES = ["512", "1K", "2K", "4K"]
-GEMINI_COSTS = {"512": 5, "1K": 7, "2K": 10, "4K": 15}
+# gemini-webapi (Nano Banana) is free; cost retained for budget bookkeeping shape only.
+GEMINI_COSTS = {"512": 0, "1K": 0, "2K": 0, "4K": 0}
+GEMINI_SIZE_PIXELS = {"512": 512, "1K": 1024, "2K": 2048, "4K": 4096}
 GEMINI_ASPECT_RATIOS = [
     "1:1", "1:4", "1:8", "2:3", "3:2", "3:4", "4:1", "4:3",
     "4:5", "5:4", "8:1", "9:16", "16:9", "21:9",
@@ -136,50 +139,73 @@ def _image_data_uri(image_path: Path) -> str:
     return f"data:{mime};base64,{b64}"
 
 
-def _generate_gemini(args, output: Path, cost: int):
-    config = types.GenerateContentConfig(
-        response_modalities=["IMAGE"],
-        image_config=types.ImageConfig(
-            image_size=args.size,
-            aspect_ratio=args.aspect_ratio,
-        ),
-    )
+def _gemini_target_dims(size: str, aspect: str) -> tuple[int, int]:
+    """Resolve --size + --aspect-ratio to (W, H) pixels with size as the long edge."""
+    long_edge = GEMINI_SIZE_PIXELS[size]
+    aw, ah = (float(x) for x in aspect.split(":"))
+    if aw >= ah:
+        return (long_edge, max(1, int(round(long_edge * ah / aw))))
+    return (max(1, int(round(long_edge * aw / ah))), long_edge)
 
-    contents = []
+
+def _generate_gemini(args, output: Path, cost: int):
+    """Generate image via the unofficial gemini-webapi (Nano Banana, browser-cookie auth).
+
+    cost arg is accepted for caller-shape compatibility; webapi is free, so 0 is recorded.
+    --size / --aspect-ratio are not enforced upstream by the web API; PIL crops/resizes the
+    result to the requested dimensions so downstream pipelines keep deterministic sizes.
+    """
+    try:
+        from gemini_webapi import GeminiClient
+    except ImportError:
+        result_json(False, error="gemini-webapi not installed. Run: pip install gemini-webapi[browser-cookie3]")
+        sys.exit(1)
+
+    ref_path: Path | None = None
     if args.image:
         ref_path = Path(args.image)
         if not ref_path.exists():
             result_json(False, error=f"Reference image not found: {ref_path}")
             sys.exit(1)
-        contents.append(types.Part.from_bytes(data=ref_path.read_bytes(), mime_type=_mime_for_image(ref_path)))
-    contents.append(args.prompt)
 
-    client = genai.Client()
-    response = client.models.generate_content(
-        model=GEMINI_MODEL,
-        contents=contents,
-        config=config,
-    )
+    psid = os.environ.get("GEMINI_COOKIE_1PSID")
+    psidts = os.environ.get("GEMINI_COOKIE_1PSIDTS", "")
 
-    if response.parts is None:
-        reason = "unknown"
-        if response.candidates and response.candidates[0].finish_reason:
-            reason = response.candidates[0].finish_reason
-        result_json(False, error=f"Generation blocked (reason: {reason})")
+    target_w, target_h = _gemini_target_dims(args.size, args.aspect_ratio)
+    # Hint Nano Banana toward the desired shape; webapi will not enforce it but composition tends to follow.
+    prompt = f"{args.prompt}\n\n(Aspect ratio: {args.aspect_ratio}. Target resolution: {target_w}x{target_h}.)"
+
+    async def _run() -> bytes:
+        client = GeminiClient(psid, psidts) if psid else GeminiClient()
+        await client.init()
+        try:
+            files = [str(ref_path)] if ref_path else None
+            response = await client.generate_content(prompt, files=files, model=GEMINI_MODEL)
+            if not response.images:
+                raise RuntimeError("gemini-webapi returned text-only response (no images)")
+            with tempfile.TemporaryDirectory() as tmp:
+                await response.images[0].save(path=tmp, filename="out", full_size=True)
+                saved = next(Path(tmp).iterdir(), None)
+                if saved is None:
+                    raise RuntimeError("gemini-webapi save() produced no file")
+                return saved.read_bytes()
+        finally:
+            await client.close()
+
+    try:
+        image_bytes = asyncio.run(_run())
+    except Exception as e:
+        result_json(False, error=f"gemini-webapi failed: {e}")
         sys.exit(1)
 
-    for part in response.parts:
-        if part.inline_data is not None:
-            # Re-encode as real PNG (Gemini may return JPEG data)
-            img = Image.open(io.BytesIO(part.inline_data.data))
-            img.save(output, format="PNG")
-            print(f"Saved: {output}", file=sys.stderr)
-            record_spend(cost, "gemini")
-            result_json(True, path=str(output), cost_cents=cost)
-            return
+    img = Image.open(io.BytesIO(image_bytes))
+    if img.size != (target_w, target_h):
+        img = ImageOps.fit(img, (target_w, target_h), Image.LANCZOS)
+    img.save(output, format="PNG")
 
-    result_json(False, error="No image returned")
-    sys.exit(1)
+    print(f"Saved: {output}", file=sys.stderr)
+    record_spend(0, "gemini")
+    result_json(True, path=str(output), cost_cents=0)
 
 
 def _generate_grok(args, output: Path, cost: int):

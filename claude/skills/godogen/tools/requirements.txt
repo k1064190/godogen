@@ -1,5 +1,6 @@
 xai-sdk
 google-genai
+gemini-webapi[browser-cookie3]
 requests
 numpy
 pillow

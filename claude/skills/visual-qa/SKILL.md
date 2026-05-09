@@ -14,7 +14,7 @@ CRITICAL: Your job is to find problems, not confirm things look fine. Do not rat
 
 ## Backend
 
-- **Default (Gemini):** Run the script below. All queries go to `gemini-3-flash-preview`.
+- **Default (Gemini):** Run the script below. All queries go through the unofficial `gemini-webapi` (cookie-auth, free) using `gemini-3-pro` by default. Auth via `GEMINI_COOKIE_1PSID`/`GEMINI_COOKIE_1PSIDTS` env vars or browser-cookie3 auto-detection.
 - **`--native`** flag in arguments: Use Claude vision — read every image with the Read tool, analyze directly. Do NOT run the Gemini script.
 - **`--both`** flag in arguments: Run Gemini first, then do native analysis. Aggregate verdicts (details below).
 
