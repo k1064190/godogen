@@ -35,4 +35,5 @@ Replace godogen's paid Gemini API calls (`google-genai`, `gemini-3.1-flash-image
 
 - Splitting the work into "fork+branch → deps → asset_gen → visual_qa → setup.md → skill docs" each as a single Edit kept the diff easy to review and avoided cross-file cleanups.
 - Smoke testing was deferred — no Gemini cookies were available in-session and Doctor Cho preferred to install `gemini-webapi` into the `def` micromamba env later. Carry-forward: run `pip install -r claude/skills/godogen/tools/requirements.txt` in `def`, then exercise `asset_gen.py image --model gemini` and `visual_qa.py --question` with cookies set, before pushing the branch.
+- Smoke test (2026-05-09, `def` env, `gemini-webapi==2.0.0`): pass / 0 fixes. `asset_gen.py image --model gemini --size 1K --aspect-ratio 1:1` produced a 1024×1024 RGBA PNG with `cost_cents: 0`; `visual_qa.py` returned correct color verdict in question mode and "pass" in reference mode. No code changes required after Stage 1.
 - Kept `google-genai` in `requirements.txt` and the codex/ tree untouched, so reverting to the paid API is local and reversible.
